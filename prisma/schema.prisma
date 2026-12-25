@@ -1,0 +1,199 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PageStatus {
+  PENDING
+  PROCESSING
+  DONE
+  FAILED
+}
+
+enum UserRole {
+  USER
+  MODERATOR
+  ADMIN
+}
+
+model Subject {
+  id     Int     @id @default(autoincrement())
+  name   String  @unique
+  topics Topic[]
+  books  Book[]
+}
+
+model Topic {
+  id        Int     @id @default(autoincrement())
+  subjectId Int
+  subject   Subject @relation(fields: [subjectId], references: [id])
+  name      String
+  mcqs      Mcq[]
+
+  @@unique([subjectId, name])
+}
+
+model Book {
+  id        Int      @id @default(autoincrement())
+  subjectId Int
+  subject   Subject  @relation(fields: [subjectId], references: [id])
+  title     String   @unique
+  author    String?
+  edition   String?
+  createdAt DateTime @default(now())
+  pages     Page[]
+}
+
+model Page {
+  id          Int        @id @default(autoincrement())
+  bookId      Int
+  book        Book       @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  number      Int
+  imageUrl    String
+  publicId    String     @unique
+  status      PageStatus @default(PENDING)
+  attempts    Int        @default(0)
+  error       String?
+  lockedAt    DateTime?
+  nextTryAt   DateTime   @default(now())
+  createdById String?
+  createdBy   User?      @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime   @default(now())
+  mcqs        Mcq[]
+
+  @@unique([bookId, number])
+  @@index([status, nextTryAt])
+  @@index([createdById])
+}
+
+model Mcq {
+  id           Int          @id @default(autoincrement())
+  pageId       Int
+  page         Page         @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  topicId      Int
+  topic        Topic        @relation(fields: [topicId], references: [id])
+  questionNo   String
+  question     String       @db.Text
+  explanation  String?      @db.Text
+  needsReview  Boolean      @default(false)
+  published    Boolean      @default(false)
+  note         String?      @db.Text
+  reviewedById String?
+  reviewedBy   User?        @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
+  createdAt    DateTime     @default(now())
+  updatedAt    DateTime     @updatedAt
+  options      McqOption[]
+  examTags     McqExamTag[]
+
+  @@index([pageId])
+  @@index([topicId, published])
+  @@index([reviewedById])
+}
+
+model McqOption {
+  id           Int     @id @default(autoincrement())
+  mcqId        Int
+  mcq          Mcq     @relation(fields: [mcqId], references: [id], onDelete: Cascade)
+  sortOrder    Int
+  label        String
+  text         String  @db.Text
+  isCorrect    Boolean @default(false)
+  isBookAnswer Boolean @default(false)
+  isAiAnswer   Boolean @default(false)
+
+  @@unique([mcqId, sortOrder])
+  @@unique([mcqId, label])
+  @@index([mcqId])
+}
+
+model ExamTag {
+  id       Int          @id @default(autoincrement())
+  name     String
+  year     Int?
+  mcqTags  McqExamTag[]
+
+  @@unique([name, year])
+}
+
+model McqExamTag {
+  mcqId     Int
+  mcq       Mcq     @relation(fields: [mcqId], references: [id], onDelete: Cascade)
+  examTagId Int
+  examTag   ExamTag @relation(fields: [examTagId], references: [id], onDelete: Cascade)
+
+  @@id([mcqId, examTagId])
+}
+
+// --- Better Auth Core Tables ---
+
+model User {
+  id            String    @id
+  name          String
+  email         String    @unique
+  emailVerified Boolean   @default(false)
+  image         String?
+  role          UserRole  @default(USER)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  sessions      Session[]
+  accounts      Account[]
+  createdPages  Page[]
+  reviewedMcqs  Mcq[]
+
+  @@index([role])
+  @@map("user")
+}
+
+model Session {
+  id        String   @id
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique
+  expiresAt DateTime
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("session")
+}
+
+model Account {
+  id                    String    @id
+  userId                String
+  user                  User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  accountId             String
+  providerId            String
+  accessToken           String?   @db.Text
+  refreshToken          String?   @db.Text
+  idToken               String?   @db.Text
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scope                 String?
+  password              String?
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@unique([providerId, accountId])
+  @@index([userId])
+  @@map("account")
+}
+
+model Verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([identifier])
+  @@index([expiresAt])
+  @@map("verification")
+}
