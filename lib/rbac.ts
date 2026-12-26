@@ -1,4 +1,6 @@
 import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { NextResponse } from "next/server";
 import { auth } from "./auth";
 import type { UserRole } from "@/app/generated/prisma/client";
 
@@ -25,4 +27,58 @@ export async function requireRole(allowedRoles: UserRole[]) {
   }
 
   return session;
+}
+
+// Server Component / Page-এর জন্য (সরাসরি redirect করবে)
+export async function requireAuthPage(redirectTo = "/login") {
+  const session = await getSession();
+  if (!session) {
+    redirect(redirectTo);
+  }
+  return session;
+}
+
+export async function requireRolePage(
+  allowedRoles: UserRole[],
+  fallbackUrl = "/dashboard"
+) {
+  const session = await requireAuthPage("/login");
+  const userRole = (session.user.role ?? "USER") as UserRole;
+
+  if (!allowedRoles.includes(userRole)) {
+    redirect(fallbackUrl);
+  }
+  return session;
+}
+
+// API Route-এর জন্য (সরাসরি 401 / 403 NextResponse রিটার্ন করবে)
+export async function requireAuthApi() {
+  const session = await getSession();
+  if (!session) {
+    return {
+      session: null,
+      response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
+    };
+  }
+  return { session, response: null };
+}
+
+export async function requireRoleApi(allowedRoles: UserRole[]) {
+  const { session, response } = await requireAuthApi();
+  if (response || !session) {
+    return { session: null, response };
+  }
+
+  const userRole = (session.user.role ?? "USER") as UserRole;
+  if (!allowedRoles.includes(userRole)) {
+    return {
+      session: null,
+      response: NextResponse.json(
+        { error: "Forbidden: Insufficient permissions" },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return { session, response: null };
 }
