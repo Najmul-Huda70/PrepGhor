@@ -1,3 +1,4 @@
+
 import { requireRoleApi } from "@/lib/rbac";
 import { createBookSchema } from "@/lib/validations/content";
 import { fail, handlePrismaError, ok, parseIntId } from "@/lib/api-response";
@@ -8,9 +9,12 @@ export async function GET(request: Request) {
   const subjectIdParam = searchParams.get("subjectId");
 
   let subjectId: number | undefined;
+
   if (subjectIdParam !== null) {
     const parsedId = parseIntId(subjectIdParam);
-    if (!parsedId) return fail("Invalid subjectId query parameter", 400);
+    if (!parsedId) {
+      return fail("Invalid subjectId query parameter", 400);
+    }
     subjectId = parsedId;
   }
 
@@ -29,8 +33,13 @@ export async function POST(request: Request) {
   try {
     const body = await request.json();
     const parsed = createBookSchema.safeParse(body);
+
     if (!parsed.success) {
-      return fail("Validation failed", 400, parsed.error.flatten().fieldErrors);
+      return fail(
+        "Validation failed",
+        400,
+        parsed.error.flatten().fieldErrors
+      );
     }
 
     const book = await createBook(parsed.data);
