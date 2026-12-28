@@ -1,3 +1,4 @@
+
 name: CI
 
 on:
@@ -5,6 +6,13 @@ on:
     branches: [main]
   push:
     branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-and-lint:
@@ -16,6 +24,13 @@ jobs:
       BETTER_AUTH_URL: "http://localhost:3000"
       GOOGLE_CLIENT_ID: "ci-dummy-google-client-id"
       GOOGLE_CLIENT_SECRET: "ci-dummy-google-client-secret"
+
+      # Backblaze B2 - CI placeholders
+      B2_BUCKET: "ci-dummy-bucket"
+      B2_ENDPOINT: "https://s3.eu-central-003.backblazeb2.com"
+      B2_REGION: "eu-central-003"
+      B2_KEY_ID: "ci-dummy-key-id"
+      B2_APPLICATION_KEY: "ci-dummy-application-key"
 
     steps:
       - name: Checkout code

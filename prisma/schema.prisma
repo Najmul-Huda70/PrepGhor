@@ -44,8 +44,15 @@ model Book {
   title     String   @unique
   author    String?
   edition   String?
+
+  // Original PDF storage information
+  pdfKey        String?
+  pdfSize       BigInt?
+  pdfUploadedAt DateTime?
+
   createdAt DateTime @default(now())
   pages     Page[]
+  uploadSessions PdfUploadSession[]
 }
 
 model Page {
@@ -143,7 +150,7 @@ model User {
   accounts      Account[]
   createdPages  Page[]
   reviewedMcqs  Mcq[]
-
+  uploadSessions PdfUploadSession[]
   @@index([role])
   @@map("user")
 }
@@ -196,4 +203,35 @@ model Verification {
   @@index([identifier])
   @@index([expiresAt])
   @@map("verification")
+}
+
+enum PdfUploadStatus {
+  INITIATED
+  COMPLETED
+  ABORTED
+  EXPIRED
+}
+
+model PdfUploadSession {
+  id         String          @id @default(cuid())
+  bookId     Int
+  book       Book            @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  userId     String
+  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  key        String          @unique
+  uploadId   String          @unique
+  fileName   String
+  fileSize   BigInt
+
+  status     PdfUploadStatus @default(INITIATED)
+  expiresAt  DateTime
+
+  createdAt  DateTime        @default(now())
+  updatedAt  DateTime        @updatedAt
+
+  @@index([bookId, status])
+  @@index([userId])
+  @@index([expiresAt])
 }
