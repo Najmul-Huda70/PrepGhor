@@ -1,14 +1,26 @@
 
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { uploadBookPdf } from "@/lib/storage/browser-pdf-upload";
 
 type Subject = {
   id: number;
   name: string;
 };
+async function request<T>(
+  url: string,
+  options?: RequestInit
+): Promise<T> {
+  const response = await fetch(url, options);
+  const result = (await response.json()) as ApiResponse<T>;
 
+  if (!response.ok || !result.success || result.data === undefined) {
+    throw new Error(result.error || "Request failed.");
+  }
+
+  return result.data;
+}
 type Book = {
   id: number;
   subjectId: number;
@@ -47,24 +59,8 @@ export default function BookManager() {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const selectedBookRef = useRef<number | null>(null);
 
-  async function request<T>(
-    url: string,
-    options?: RequestInit
-  ): Promise<T> {
-    const response = await fetch(url, options);
-    const result = (await response.json()) as ApiResponse<T>;
 
-    if (!response.ok || !result.success || result.data === undefined) {
-      throw new Error(result.error || "Request failed.");
-    }
-
-    return result.data;
-  }
-
-  async function loadData() {
-    setLoading(true);
-    setError("");
-
+  const loadData = useCallback(async () => {
     try {
       const [subjectData, bookData] = await Promise.all([
         request<Subject[]>("/api/subjects"),
@@ -80,12 +76,38 @@ export default function BookManager() {
     } finally {
       setLoading(false);
     }
-  }
-
-  useEffect(() => {
-    void loadData();
   }, []);
 
+  useEffect(() => {
+  let active = true;
+
+  Promise.all([
+    request<Subject[]>("/api/subjects"),
+    request<Book[]>("/api/books"),
+  ])
+    .then(([subjectData, bookData]) => {
+      if (!active) return;
+
+      setSubjects(subjectData);
+      setBooks(bookData);
+    })
+    .catch((err) => {
+      if (!active) return;
+
+      setError(
+        err instanceof Error ? err.message : "Could not load data."
+      );
+    })
+    .finally(() => {
+      if (active) {
+        setLoading(false);
+      }
+    });
+
+  return () => {
+    active = false;
+  };
+}, []);
   async function createBook(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
 
@@ -115,6 +137,7 @@ export default function BookManager() {
       setEdition("");
       setMessage("Book created successfully.");
 
+      setLoading(true);
       await loadData();
     } catch (err) {
       setError(
@@ -153,6 +176,8 @@ export default function BookManager() {
       });
 
       setMessage(`PDF uploaded successfully for "${file.name}".`);
+
+      setLoading(true);
       await loadData();
     } catch (err) {
       setError(
@@ -280,7 +305,11 @@ export default function BookManager() {
 
           <button
             type="button"
-            onClick={() => void loadData()}
+            onClick={() => {
+              setLoading(true);
+              setError("");
+              void loadData();
+            }}
             disabled={loading}
             className="rounded-lg border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-50"
           >
