@@ -20,6 +20,28 @@ enum UserRole {
   ADMIN
 }
 
+enum AiStatus {
+  NONE
+  QUEUED
+  PROCESSING
+  DONE
+  FAILED
+}
+
+enum ReviewStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum AiCheckStatus {
+  PENDING
+  PROCESSING
+  PASSED
+  SUSPICIOUS
+  FAILED
+}
+
 model Subject {
   id     Int     @id @default(autoincrement())
   name   String  @unique
@@ -38,10 +60,10 @@ model Topic {
 }
 
 model Book {
-  id        Int      @id @default(autoincrement())
+  id        Int     @id @default(autoincrement())
   subjectId Int
-  subject   Subject  @relation(fields: [subjectId], references: [id])
-  title     String   @unique
+  subject   Subject @relation(fields: [subjectId], references: [id])
+  title     String  @unique
   author    String?
   edition   String?
 
@@ -50,9 +72,21 @@ model Book {
   pdfSize       BigInt?
   pdfUploadedAt DateTime?
 
-  createdAt DateTime @default(now())
-  pages     Page[]
+  cleanupRequestedAt DateTime?
+  cleanedAt          DateTime?
+  cleanupError       String?
+
+  createdAt      DateTime           @default(now())
+  pages          Page[]
   uploadSessions PdfUploadSession[]
+  processingJobs PdfProcessingJob[]
+}
+
+enum PdfProcessingStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
 }
 
 model Page {
@@ -61,12 +95,19 @@ model Page {
   book        Book       @relation(fields: [bookId], references: [id], onDelete: Cascade)
   number      Int
   imageUrl    String
+  imageKey    String?
   publicId    String     @unique
   status      PageStatus @default(PENDING)
   attempts    Int        @default(0)
   error       String?
   lockedAt    DateTime?
   nextTryAt   DateTime   @default(now())
+  aiStatus    AiStatus  @default(NONE)
+  aiAttempts  Int       @default(0)
+  aiError     String?
+  aiLockedAt  DateTime?
+  aiNextTryAt DateTime  @default(now())
+
   createdById String?
   createdBy   User?      @relation(fields: [createdById], references: [id], onDelete: SetNull)
   createdAt   DateTime   @default(now())
@@ -89,6 +130,18 @@ model Mcq {
   needsReview  Boolean      @default(false)
   published    Boolean      @default(false)
   note         String?      @db.Text
+  reviewStatus     ReviewStatus  @default(PENDING)
+  aiCheckStatus    AiCheckStatus @default(PENDING)
+  aiCheckNote      String?       @db.Text
+  aiSuggestion     Json?
+  aiCheckAttempts  Int           @default(0)
+  aiCheckLockedAt  DateTime?
+  aiCheckNextTryAt DateTime      @default(now())
+  fingerprint      String?
+  duplicateOfId    Int?
+  duplicateOf      Mcq?          @relation("McqDuplicate", fields: [duplicateOfId], references: [id], onDelete: SetNull)
+  duplicates       Mcq[]         @relation("McqDuplicate")
+
   reviewedById String?
   reviewedBy   User?        @relation(fields: [reviewedById], references: [id], onDelete: SetNull)
   createdAt    DateTime     @default(now())
@@ -97,6 +150,8 @@ model Mcq {
   examTags     McqExamTag[]
 
   @@index([pageId])
+  @@index([fingerprint])
+  @@index([aiCheckStatus, aiCheckNextTryAt])
   @@index([topicId, published])
   @@index([reviewedById])
 }
@@ -118,10 +173,10 @@ model McqOption {
 }
 
 model ExamTag {
-  id       Int          @id @default(autoincrement())
-  name     String
-  year     Int?
-  mcqTags  McqExamTag[]
+  id      Int          @id @default(autoincrement())
+  name    String
+  year    Int?
+  mcqTags McqExamTag[]
 
   @@unique([name, year])
 }
@@ -138,19 +193,20 @@ model McqExamTag {
 // --- Better Auth Core Tables ---
 
 model User {
-  id            String    @id
-  name          String
-  email         String    @unique
-  emailVerified Boolean   @default(false)
-  image         String?
-  role          UserRole  @default(USER)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  sessions      Session[]
-  accounts      Account[]
-  createdPages  Page[]
-  reviewedMcqs  Mcq[]
+  id             String             @id
+  name           String
+  email          String             @unique
+  emailVerified  Boolean            @default(false)
+  image          String?
+  role           UserRole           @default(USER)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  sessions       Session[]
+  accounts       Account[]
+  createdPages   Page[]
+  reviewedMcqs   Mcq[]
   uploadSessions PdfUploadSession[]
+
   @@index([role])
   @@map("user")
 }
@@ -213,25 +269,60 @@ enum PdfUploadStatus {
 }
 
 model PdfUploadSession {
-  id         String          @id @default(cuid())
-  bookId     Int
-  book       Book            @relation(fields: [bookId], references: [id], onDelete: Cascade)
+  id     String @id @default(cuid())
+  bookId Int
+  book   Book   @relation(fields: [bookId], references: [id], onDelete: Cascade)
 
-  userId     String
-  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  key        String          @unique
-  uploadId   String          @unique
-  fileName   String
-  fileSize   BigInt
+  key      String @unique
+  uploadId String @unique
+  fileName String
+  fileSize BigInt
 
-  status     PdfUploadStatus @default(INITIATED)
-  expiresAt  DateTime
+  processingJob PdfProcessingJob?
 
-  createdAt  DateTime        @default(now())
-  updatedAt  DateTime        @updatedAt
+  status    PdfUploadStatus @default(INITIATED)
+  expiresAt DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@index([bookId, status])
   @@index([userId])
   @@index([expiresAt])
+}
+
+model PdfProcessingJob {
+  id String @id @default(cuid())
+
+  bookId Int
+  book   Book @relation(fields: [bookId], references: [id], onDelete: Cascade)
+
+  uploadSessionId String           @unique
+  uploadSession   PdfUploadSession @relation(fields: [uploadSessionId], references: [id], onDelete: Cascade)
+
+  sourcePdfKey      String
+  previousPdfKey    String?
+  obsoleteImageKeys String[] @default([])
+
+  status      PdfProcessingStatus @default(QUEUED)
+  attempts    Int                 @default(0)
+  maxAttempts Int                 @default(3)
+
+  error     String?
+  lockedAt  DateTime?
+  nextTryAt DateTime  @default(now())
+
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  failedImagesCleanedAt DateTime?
+  workerToken String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status, nextTryAt])
+  @@index([bookId, createdAt])
 }

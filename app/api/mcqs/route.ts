@@ -1,4 +1,5 @@
-import { requireRoleApi } from "@/lib/rbac";
+import { isStaff, requireRoleApi } from "@/lib/rbac";
+import { toPublicMcq } from "@/lib/public-data";
 import { createMcqSchema } from "@/lib/validations/content";
 import { fail, handlePrismaError, ok, parseIntId } from "@/lib/api-response";
 import { createMcq, getMcqs } from "@/lib/services/mcq.service";
@@ -15,6 +16,7 @@ export async function GET(request: Request) {
   const topicId = parseOptionalId("topicId");
   const subjectId = parseOptionalId("subjectId");
   const pageId = parseOptionalId("pageId");
+  const bookId = parseOptionalId("bookId");
   const examTagId = parseOptionalId("examTagId");
   const page = parseOptionalId("page");
   const limit = parseOptionalId("limit");
@@ -23,6 +25,7 @@ export async function GET(request: Request) {
     Number.isNaN(topicId) ||
     Number.isNaN(subjectId) ||
     Number.isNaN(pageId) ||
+    Number.isNaN(bookId) ||
     Number.isNaN(examTagId) ||
     Number.isNaN(page) ||
     Number.isNaN(limit)
@@ -33,20 +36,30 @@ export async function GET(request: Request) {
   const publishedParam = searchParams.get("published");
   const needsReviewParam = searchParams.get("needsReview");
 
+  const reviewParam = searchParams.get("reviewStatus");
+  const reviewStatus =
+    reviewParam === "PENDING" || reviewParam === "APPROVED" || reviewParam === "REJECTED"
+      ? reviewParam
+      : undefined;
+
   try {
+    const staff = await isStaff();
     const result = await getMcqs({
       topicId,
       subjectId,
       pageId,
+      bookId,
+      reviewStatus: staff ? reviewStatus : undefined,
       examTagId,
       page,
       limit,
-      published:
-        publishedParam === null ? undefined : publishedParam === "true",
+      published: !staff
+        ? true
+        : publishedParam === null ? undefined : publishedParam === "true",
       needsReview:
-        needsReviewParam === null ? undefined : needsReviewParam === "true",
+        !staff || needsReviewParam === null ? undefined : needsReviewParam === "true",
     });
-    return ok(result);
+    return ok(staff ? result : { ...result, items: result.items.map(toPublicMcq) });
   } catch (err) {
     return handlePrismaError(err);
   }

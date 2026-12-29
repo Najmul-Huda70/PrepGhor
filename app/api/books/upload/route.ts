@@ -104,6 +104,35 @@ export async function POST(request: NextRequest) {
     }
   } catch (error) {
     console.error("[PDF_UPLOAD_INIT_ERROR]", error);
+
+    if (error instanceof Error) {
+      if (error.message === "BOOK_HAS_MCQS_PDF_REPLACE_BLOCKED") {
+        return fail(
+          "This Book already has MCQs. PDF replacement is blocked; create a new Book for another edition.",
+          409
+        );
+      }
+
+      if (error.message === "PDF_PROCESSING_IN_PROGRESS") {
+        return fail("This Book is already being processed. Try again later.", 409);
+      }
+
+      if (error.message === "PDF_UPLOAD_ALREADY_IN_PROGRESS") {
+        return fail("A PDF upload is already in progress for this Book.", 409);
+      }
+
+      if (error.message === "PDF_STORAGE_FULL") {
+        return fail(
+          "PDF storage is full (5/5). Clean up or delete a PDF first.",
+          409
+        );
+      }
+
+      if (error.message === "BOOK_NOT_FOUND") {
+        return fail("Book not found.", 404);
+      }
+    }
+
     return fail("Failed to initialize PDF upload.", 500);
   }
 }

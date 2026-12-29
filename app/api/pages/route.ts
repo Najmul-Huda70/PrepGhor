@@ -1,4 +1,4 @@
-import { requireRoleApi } from "@/lib/rbac";
+import { isStaff, requireRoleApi } from "@/lib/rbac";
 import { createPageSchema, pageStatusEnum } from "@/lib/validations/content";
 import { fail, handlePrismaError, ok, parseIntId } from "@/lib/api-response";
 import { createPage, getPages } from "@/lib/services/page.service";
@@ -25,7 +25,8 @@ export async function GET(request: Request) {
 
   try {
     const pages = await getPages({ bookId, status });
-    return ok(pages);
+    if (await isStaff()) return ok(pages);
+    return ok(pages.map((p) => ({ id: p.id, bookId: p.bookId, number: p.number, book: p.book })));
   } catch (err) {
     return handlePrismaError(err);
   }

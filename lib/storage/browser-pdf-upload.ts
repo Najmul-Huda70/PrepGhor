@@ -23,6 +23,16 @@ type ApiResponse<T> = {
   error?: string;
 };
 
+class ApiRequestError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number
+  ) {
+    super(message);
+    this.name = "ApiRequestError";
+  }
+}
+
 type UploadOptions = {
   bookId: number;
   file: File;
@@ -42,7 +52,10 @@ async function apiRequest<T>(
   const result = (await response.json()) as ApiResponse<T>;
 
   if (!response.ok || !result.success || !result.data) {
-    throw new Error(result.error || `Request failed: ${response.status}`);
+    throw new ApiRequestError(
+      result.error || `Request failed: ${response.status}`,
+      response.status
+    );
   }
 
   return result.data;
@@ -227,6 +240,16 @@ if (failedWorker) {
         onProgress?.(100);
         return result;
       } catch (error) {
+        // Client errors (especially 409 PDF replacement blocks) are
+        // definitive and must not be retried as if the response was lost.
+        if (
+          error instanceof ApiRequestError &&
+          error.status >= 400 &&
+          error.status < 500
+        ) {
+          throw error;
+        }
+
         lastError = error;
 
         if (attempt === 1) {

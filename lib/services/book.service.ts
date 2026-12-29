@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { deleteFile } from "@/lib/storage/b2";
 
 export async function getBooks(subjectId?: number) {
   const books = await prisma.book.findMany({
@@ -24,12 +25,16 @@ export async function getBookById(id: number) {
       subject: { select: { id: true, name: true } },
       pages: {
         orderBy: { number: "asc" },
-        include: {
-          _count: { select: { mcqs: true } },
-        },
+        select: { id: true, number: true, status: true },
       },
     },
   });
+}
+
+/** JSON-safe book without the storage key. */
+export function toPublicBook<T extends { pdfKey: string | null; pdfSize: bigint | null }>(book: T) {
+  const { pdfKey, pdfSize, ...rest } = book;
+  return { ...rest, hasPdf: Boolean(pdfKey), pdfSize: pdfSize?.toString() ?? null };
 }
 
 export async function createBook(data: {
@@ -60,31 +65,34 @@ export async function updateBook(
   });
 }
 
+/** Removes the book's files from B2 first, so deleting never leaves orphans. */
 export async function deleteBook(id: number) {
-  return prisma.book.delete({ where: { id } });
-}
-
-export async function updateBookPdf(
-  id: number,
-  data: {
-    pdfKey: string;
-    pdfSize: bigint;
-    pdfUploadedAt: Date;
-  }
-) {
-  return prisma.book.update({
+  const book = await prisma.book.findUnique({
     where: { id },
-    data: {
-      pdfKey: data.pdfKey,
-      pdfSize: data.pdfSize,
-      pdfUploadedAt: data.pdfUploadedAt,
-    },
-    select: {
-      id: true,
-      title: true,
-      pdfKey: true,
-      pdfSize: true,
-      pdfUploadedAt: true,
+    include: {
+      pages: { select: { imageKey: true } },
+      processingJobs: true,
+      uploadSessions: { where: { status: "INITIATED" } },
     },
   });
+
+  const busy =
+    book &&
+    (book.uploadSessions.length > 0 ||
+      book.processingJobs.some(
+        (j) =>
+          j.status === "QUEUED" ||
+          j.status === "PROCESSING" ||
+          j.previousPdfKey ||
+          j.obsoleteImageKeys.length > 0 ||
+          (j.status === "FAILED" && !j.failedImagesCleanedAt)
+      ));
+  if (busy) throw new Error("BOOK_BUSY");
+
+  if (book) {
+    const keys = [book.pdfKey, ...book.pages.map((p) => p.imageKey)];
+    for (const key of keys) if (key) await deleteFile(key);
+  }
+
+  return prisma.book.delete({ where: { id } });
 }
