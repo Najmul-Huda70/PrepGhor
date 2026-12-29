@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { uploadBookPdf } from "@/lib/storage/browser-pdf-upload";
+import Modal from "@/components/ui/Modal";
 
 type Subject = {
   id: number;
@@ -55,6 +56,7 @@ export default function BookManager() {
   const [progress, setProgress] = useState(0);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [storageFull, setStorageFull] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const selectedBookRef = useRef<number | null>(null);
@@ -148,7 +150,17 @@ export default function BookManager() {
     }
   }
 
-  function choosePdf(bookId: number) {
+  async function isStorageFull() {
+    const { used, limit } = await request<{ used: number; limit: number }>("/api/storage");
+    return used >= limit;
+  }
+
+  async function choosePdf(bookId: number) {
+    // The server checks again atomically; this only avoids a wasted file pick.
+    if (await isStorageFull().catch(() => false)) {
+      setStorageFull(true);
+      return;
+    }
     selectedBookRef.current = bookId;
     fileInputRef.current?.click();
   }
@@ -180,6 +192,7 @@ export default function BookManager() {
       setLoading(true);
       await loadData();
     } catch (err) {
+      if (await isStorageFull().catch(() => false)) setStorageFull(true);
       setError(
         err instanceof Error ? err.message : "PDF upload failed."
       );
@@ -366,7 +379,7 @@ export default function BookManager() {
 
                     <button
                       type="button"
-                      onClick={() => choosePdf(book.id)}
+                      onClick={() => void choosePdf(book.id)}
                       disabled={activeBookId !== null}
                       className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                     >
@@ -398,6 +411,13 @@ export default function BookManager() {
           </div>
         )}
       </section>
+
+      {storageFull && (
+        <Modal title="PDF Storage পূর্ণ" onClose={() => setStorageFull(false)}>
+          সর্বোচ্চ ৫টি PDF রাখা যায়। নতুন upload-এর আগে কোনো বইয়ের সব MCQ publish করে
+          Dashboard থেকে PDF cleanup করুন, অথবা অপ্রয়োজনীয় বই delete করুন।
+        </Modal>
+      )}
 
       <input
         ref={fileInputRef}

@@ -1,4 +1,5 @@
-import { requireRoleApi } from "@/lib/rbac";
+import { isStaff, requireRoleApi } from "@/lib/rbac";
+import { toPublicMcq } from "@/lib/public-data";
 import { updatePageSchema } from "@/lib/validations/content";
 import { fail, handlePrismaError, ok, parseIntId } from "@/lib/api-response";
 import { deletePage, getPageById, updatePage } from "@/lib/services/page.service";
@@ -13,7 +14,13 @@ export async function GET(_request: Request, { params }: Params) {
   try {
     const page = await getPageById(id);
     if (!page) return fail("Page not found", 404);
-    return ok(page);
+    if (await isStaff()) return ok(page);
+    return ok({
+      id: page.id,
+      number: page.number,
+      book: page.book,
+      mcqs: page.mcqs.filter((m) => m.published).map(toPublicMcq),
+    });
   } catch (err) {
     return handlePrismaError(err);
   }

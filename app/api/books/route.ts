@@ -2,7 +2,7 @@
 import { requireRoleApi } from "@/lib/rbac";
 import { createBookSchema } from "@/lib/validations/content";
 import { fail, handlePrismaError, ok, parseIntId } from "@/lib/api-response";
-import { createBook, getBooks } from "@/lib/services/book.service";
+import { createBook, getBooks, toPublicBook } from "@/lib/services/book.service";
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -43,7 +43,7 @@ export async function POST(request: Request) {
     }
 
     const book = await createBook(parsed.data);
-    return ok(book, 201);
+    return ok(toPublicBook(book), 201);
   } catch (err) {
     return handlePrismaError(err);
   }

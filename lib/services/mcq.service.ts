@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@/app/generated/prisma/client";
+import type { Prisma, ReviewStatus } from "@/app/generated/prisma/client";
 
 export type McqFilters = {
   topicId?: number;
@@ -8,6 +8,8 @@ export type McqFilters = {
   examTagId?: number;
   published?: boolean;
   needsReview?: boolean;
+  reviewStatus?: ReviewStatus;
+  bookId?: number;
   page?: number;
   limit?: number;
 };
@@ -21,6 +23,8 @@ export async function getMcqs(filters: McqFilters = {}) {
     ...(filters.topicId ? { topicId: filters.topicId } : {}),
     ...(filters.subjectId ? { topic: { subjectId: filters.subjectId } } : {}),
     ...(filters.pageId ? { pageId: filters.pageId } : {}),
+    ...(filters.bookId ? { page: { bookId: filters.bookId } } : {}),
+    ...(filters.reviewStatus ? { reviewStatus: filters.reviewStatus } : {}),
     ...(filters.published !== undefined ? { published: filters.published } : {}),
     ...(filters.needsReview !== undefined
       ? { needsReview: filters.needsReview }
@@ -35,8 +39,11 @@ export async function getMcqs(filters: McqFilters = {}) {
       where,
       skip,
       take: limit,
-      orderBy: { createdAt: "desc" },
+      orderBy: filters.bookId
+        ? [{ page: { number: "asc" } }, { id: "asc" }]
+        : [{ createdAt: "desc" }],
       include: {
+        page: { select: { id: true, number: true, imageKey: true } },
         topic: {
           select: {
             id: true,
@@ -89,6 +96,36 @@ type OptionInput = {
   isAiAnswer: boolean;
 };
 
+async function lockBookForMcqWrite(
+  tx: Prisma.TransactionClient,
+  pageId: number
+) {
+  const page = await tx.page.findUnique({
+    where: { id: pageId },
+    select: { bookId: true },
+  });
+
+  if (!page) {
+    throw new Error("PAGE_NOT_FOUND");
+  }
+
+  const books = await tx.$queryRaw<{ id: number }[]>`
+    SELECT "id"
+    FROM "Book"
+    WHERE "id" = ${page.bookId}
+    FOR UPDATE
+  `;
+
+  if (!books[0]) {
+    throw new Error("BOOK_NOT_FOUND");
+  }
+
+  // A PDF replacement may have removed the page while we waited for the lock.
+  if (!(await tx.page.findUnique({ where: { id: pageId }, select: { id: true } }))) {
+    throw new Error("PAGE_NOT_FOUND");
+  }
+}
+
 export async function createMcq(data: {
   pageId: number;
   topicId: number;
@@ -96,7 +133,6 @@ export async function createMcq(data: {
   question: string;
   explanation?: string | null;
   needsReview?: boolean;
-  published?: boolean;
   note?: string | null;
   reviewedById?: string;
   options: OptionInput[];
@@ -106,7 +142,10 @@ export async function createMcq(data: {
     ? Array.from(new Set(data.examTagIds))
     : [];
 
-  return prisma.mcq.create({
+  return prisma.$transaction(async (tx) => {
+    await lockBookForMcqWrite(tx, data.pageId);
+
+    return tx.mcq.create({
     data: {
       pageId: data.pageId,
       topicId: data.topicId,
@@ -114,7 +153,6 @@ export async function createMcq(data: {
       question: data.question,
       explanation: data.explanation ?? null,
       needsReview: data.needsReview ?? false,
-      published: data.published ?? false,
       note: data.note ?? null,
       reviewedById: data.reviewedById ?? null,
       options: {
@@ -132,9 +170,9 @@ export async function createMcq(data: {
       options: { orderBy: { sortOrder: "asc" } },
       examTags: { include: { examTag: true } },
     },
+    });
   });
 }
-
 export async function updateMcq(
   id: number,
   data: {
@@ -153,6 +191,11 @@ export async function updateMcq(
 ) {
   return prisma.$transaction(async (tx) => {
     const { options, examTagIds, ...mcqFields } = data;
+
+    // Serialize moving an MCQ to this Page with PDF replacement.
+    if (data.pageId !== undefined) {
+      await lockBookForMcqWrite(tx, data.pageId);
+    }
 
     if (options) {
       await tx.mcqOption.deleteMany({ where: { mcqId: id } });
@@ -173,7 +216,8 @@ export async function updateMcq(
 
     return tx.mcq.update({
       where: { id },
-      data: mcqFields,
+      // Any edit needs a fresh approval before it is public again.
+      data: { ...mcqFields, reviewStatus: "PENDING", published: false },
       include: {
         options: { orderBy: { sortOrder: "asc" } },
         examTags: { include: { examTag: true } },

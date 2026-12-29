@@ -1,4 +1,5 @@
-import { requireRoleApi } from "@/lib/rbac";
+import { isStaff, requireRoleApi } from "@/lib/rbac";
+import { toPublicMcq } from "@/lib/public-data";
 import { updateMcqSchema } from "@/lib/validations/content";
 import { fail, handlePrismaError, ok, parseIntId } from "@/lib/api-response";
 import { deleteMcq, getMcqById, updateMcq } from "@/lib/services/mcq.service";
@@ -12,8 +13,9 @@ export async function GET(_request: Request, { params }: Params) {
 
   try {
     const mcq = await getMcqById(id);
-    if (!mcq) return fail("MCQ not found", 404);
-    return ok(mcq);
+    const staff = await isStaff();
+    if (!mcq || (!staff && !mcq.published)) return fail("MCQ not found", 404);
+    return ok(staff ? mcq : toPublicMcq(mcq));
   } catch (err) {
     return handlePrismaError(err);
   }

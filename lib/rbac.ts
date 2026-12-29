@@ -29,6 +29,12 @@ export async function requireRole(allowedRoles: UserRole[]) {
   return session;
 }
 
+export async function isStaff() {
+  const session = await getSession();
+  const role = (session?.user.role ?? "USER") as UserRole;
+  return Boolean(session) && (role === "ADMIN" || role === "MODERATOR");
+}
+
 // Server Component / Page-এর জন্য (সরাসরি redirect করবে)
 export async function requireAuthPage(redirectTo = "/login") {
   const session = await getSession();

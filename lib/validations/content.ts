@@ -59,9 +59,11 @@ export const createMcqSchema = z.object({
   question: z.string().trim().min(1, "Question text is required"),
   explanation: z.string().trim().optional().nullable(),
   needsReview: z.boolean().optional(),
-  published: z.boolean().optional(),
   note: z.string().trim().optional().nullable(),
-  options: z.array(mcqOptionInputSchema).min(2, "At least 2 options are required"),
+  options: z
+    .array(mcqOptionInputSchema)
+    .min(2, "At least 2 options are required")
+    .refine((o) => o.filter((x) => x.isCorrect).length <= 1, "Only one correct answer"),
   examTagIds: z.array(z.coerce.number().int().positive()).optional(),
 });
 
@@ -73,8 +75,7 @@ export const updateMcqSchema = z
     question: z.string().trim().min(1).optional(),
     explanation: z.string().trim().nullable().optional(),
     needsReview: z.boolean().optional(),
-    published: z.boolean().optional(),
-    note: z.string().trim().nullable().optional(),
+      note: z.string().trim().nullable().optional(),
     options: z.array(mcqOptionInputSchema).min(2).optional(),
     examTagIds: z.array(z.coerce.number().int().positive()).optional(),
   })
