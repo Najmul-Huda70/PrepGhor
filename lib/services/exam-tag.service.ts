@@ -9,11 +9,39 @@ export async function getExamTags() {
   });
 }
 
+export async function getExamTagById(id: number) {
+  return prisma.examTag.findUnique({
+    where: { id },
+    include: {
+      _count: { select: { mcqTags: true } },
+    },
+  });
+}
+
 export async function createExamTag(data: { name: string; year?: number | null }) {
   return prisma.examTag.create({
     data: {
       name: data.name,
       year: data.year ?? null,
+    },
+    include: {
+      _count: { select: { mcqTags: true } },
+    },
+  });
+}
+
+export async function updateExamTag(
+  id: number,
+  data: { name?: string; year?: number | null }
+) {
+  return prisma.examTag.update({
+    where: { id },
+    data: {
+      ...(data.name !== undefined ? { name: data.name } : {}),
+      ...(data.year !== undefined ? { year: data.year ?? null } : {}),
+    },
+    include: {
+      _count: { select: { mcqTags: true } },
     },
   });
 }

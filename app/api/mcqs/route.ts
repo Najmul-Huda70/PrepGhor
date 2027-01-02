@@ -42,6 +42,18 @@ export async function GET(request: Request) {
       ? reviewParam
       : undefined;
 
+  const aiCheckParam = searchParams.get("aiCheckStatus");
+  const aiCheckStatus =
+    aiCheckParam === "PENDING" ||
+    aiCheckParam === "PROCESSING" ||
+    aiCheckParam === "PASSED" ||
+    aiCheckParam === "SUSPICIOUS" ||
+    aiCheckParam === "FAILED"
+      ? aiCheckParam
+      : undefined;
+
+  const q = searchParams.get("q") ?? undefined;
+
   try {
     const staff = await isStaff();
     const result = await getMcqs({
@@ -50,6 +62,8 @@ export async function GET(request: Request) {
       pageId,
       bookId,
       reviewStatus: staff ? reviewStatus : undefined,
+      aiCheckStatus: staff ? aiCheckStatus : undefined,
+      q,
       examTagId,
       page,
       limit,
