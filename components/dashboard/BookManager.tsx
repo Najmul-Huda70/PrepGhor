@@ -1,431 +1,152 @@
-
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { uploadBookPdf } from "@/lib/storage/browser-pdf-upload";
-import Modal from "@/components/ui/Modal";
+import { useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import BookProgressCard from "./BookProgressCard";
+import UploadBookModal from "./UploadBookModal";
+import { apiRequest } from "./api";
+import { SearchIcon, UploadIcon } from "./Icons";
+import type { getDashboard } from "@/lib/services/pipeline.service";
 
-type Subject = {
-  id: number;
-  name: string;
-};
-async function request<T>(
-  url: string,
-  options?: RequestInit
-): Promise<T> {
-  const response = await fetch(url, options);
-  const result = (await response.json()) as ApiResponse<T>;
-
-  if (!response.ok || !result.success || result.data === undefined) {
-    throw new Error(result.error || "Request failed.");
-  }
-
-  return result.data;
-}
-type Book = {
-  id: number;
-  subjectId: number;
-  title: string;
-  author: string | null;
-  edition: string | null;
-  hasPdf: boolean;
-  pdfSize: string | null;
-  subject: Subject;
-  _count: {
-    pages: number;
-  };
-};
-
-type ApiResponse<T> = {
-  success: boolean;
-  data?: T;
-  error?: string;
-};
+type DashboardData = Awaited<ReturnType<typeof getDashboard>>;
 
 export default function BookManager() {
-  const [subjects, setSubjects] = useState<Subject[]>([]);
-  const [books, setBooks] = useState<Book[]>([]);
-  const [subjectId, setSubjectId] = useState("");
-  const [title, setTitle] = useState("");
-  const [author, setAuthor] = useState("");
-  const [edition, setEdition] = useState("");
-
-  const [loading, setLoading] = useState(true);
-  const [creating, setCreating] = useState(false);
-  const [activeBookId, setActiveBookId] = useState<number | null>(null);
-  const [progress, setProgress] = useState(0);
-  const [message, setMessage] = useState("");
+  const router = useRouter();
+  const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
-  const [storageFull, setStorageFull] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [query, setQuery] = useState("");
+  const [uploadOpen, setUploadOpen] = useState(false);
 
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const selectedBookRef = useRef<number | null>(null);
-
-
-  const loadData = useCallback(async () => {
+  const load = useCallback(async () => {
     try {
-      const [subjectData, bookData] = await Promise.all([
-        request<Subject[]>("/api/subjects"),
-        request<Book[]>("/api/books"),
-      ]);
-
-      setSubjects(subjectData);
-      setBooks(bookData);
+      const next = await apiRequest<DashboardData>("/api/admin/dashboard");
+      setData(next);
+      setError("");
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Could not load data."
-      );
-    } finally {
-      setLoading(false);
+      setError(err instanceof Error ? err.message : "Could not load books.");
     }
   }, []);
 
   useEffect(() => {
-  let active = true;
+    const first = setTimeout(() => {
+      void load();
+    }, 0);
+    const timer = setInterval(() => {
+      void load();
+    }, 5000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
+  }, [load]);
 
-  Promise.all([
-    request<Subject[]>("/api/subjects"),
-    request<Book[]>("/api/books"),
-  ])
-    .then(([subjectData, bookData]) => {
-      if (!active) return;
-
-      setSubjects(subjectData);
-      setBooks(bookData);
-    })
-    .catch((err) => {
-      if (!active) return;
-
-      setError(
-        err instanceof Error ? err.message : "Could not load data."
-      );
-    })
-    .finally(() => {
-      if (active) {
-        setLoading(false);
-      }
-    });
-
-  return () => {
-    active = false;
-  };
-}, []);
-  async function createBook(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-
-    if (!subjectId || !title.trim()) {
-      setError("Subject and book title are required.");
-      return;
-    }
-
-    setCreating(true);
-    setError("");
-    setMessage("");
-
-    try {
-      await request<Book>("/api/books", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          subjectId: Number(subjectId),
-          title: title.trim(),
-          author: author.trim() || null,
-          edition: edition.trim() || null,
-        }),
-      });
-
-      setTitle("");
-      setAuthor("");
-      setEdition("");
-      setMessage("Book created successfully.");
-
-      setLoading(true);
-      await loadData();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Book creation failed."
-      );
-    } finally {
-      setCreating(false);
-    }
-  }
-
-  async function isStorageFull() {
-    const { used, limit } = await request<{ used: number; limit: number }>("/api/storage");
-    return used >= limit;
-  }
-
-  async function choosePdf(bookId: number) {
-    // The server checks again atomically; this only avoids a wasted file pick.
-    if (await isStorageFull().catch(() => false)) {
-      setStorageFull(true);
-      return;
-    }
-    selectedBookRef.current = bookId;
-    fileInputRef.current?.click();
-  }
-
-  async function handleFileChange(
-    event: React.ChangeEvent<HTMLInputElement>
-  ) {
-    const file = event.target.files?.[0];
-    const bookId = selectedBookRef.current;
-
-    event.target.value = "";
-
-    if (!file || !bookId) return;
-
-    setActiveBookId(bookId);
-    setProgress(0);
-    setError("");
-    setMessage("");
-
-    try {
-      await uploadBookPdf({
-        bookId,
-        file,
-        onProgress: setProgress,
-      });
-
-      setMessage(`PDF uploaded successfully for "${file.name}".`);
-
-      setLoading(true);
-      await loadData();
-    } catch (err) {
-      if (await isStorageFull().catch(() => false)) setStorageFull(true);
-      setError(
-        err instanceof Error ? err.message : "PDF upload failed."
-      );
-    } finally {
-      setActiveBookId(null);
-      selectedBookRef.current = null;
-    }
-  }
-
-  const formatSize = (value: string | null) => {
-    if (!value) return "Not uploaded";
-
-    const bytes = Number(value);
-
-    if (!Number.isFinite(bytes)) return "Unknown size";
-
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  };
+  const filteredBooks = (data?.books ?? []).filter((book) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      book.title.toLowerCase().includes(q) ||
+      book.subject.toLowerCase().includes(q) ||
+      (book.author ?? "").toLowerCase().includes(q)
+    );
+  });
 
   return (
-    <div className="mx-auto max-w-6xl space-y-8">
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">
-          Book Management
-        </h1>
-        <p className="mt-1 text-sm text-gray-500">
-          Create books and upload PDF files to Backblaze B2.
-        </p>
+    <div className="space-y-6">
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div>
+          <h1 className="text-[28px] font-extrabold leading-tight tracking-tight text-[#012B72]">
+            Books &amp; uploads
+          </h1>
+          <p className="mt-1 text-sm text-[#64748B]">
+            {data
+              ? `${data.storage.used} of ${data.storage.limit} PDF slots used`
+              : "Loading storage usage..."}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setUploadOpen(true)}
+          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-[#0262D9] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0152B8] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#0262D9]"
+        >
+          <UploadIcon className="h-4 w-4" />
+          Upload book
+        </button>
       </div>
 
       {error && (
-        <div
-          role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700"
-        >
+        <div role="alert" className="rounded-xl border border-[#F5C6C6] bg-[#FDECEC] px-4 py-3 text-sm text-[#B42318]">
           {error}
         </div>
       )}
 
-      {message && (
-        <div
-          role="status"
-          className="rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-700"
-        >
-          {message}
+      {notice && (
+        <div role="status" className="rounded-xl border border-[#BFE8D0] bg-[#ECFBF2] px-4 py-3 text-sm text-[#136C43]">
+          {notice}
         </div>
       )}
 
-      <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <h2 className="mb-5 text-lg font-semibold text-gray-900">
-          Create New Book
-        </h2>
-
-        <form onSubmit={createBook} className="space-y-4">
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="space-y-1 text-sm font-medium text-gray-700">
-              Subject *
-              <select
-                value={subjectId}
-                onChange={(e) => setSubjectId(e.target.value)}
-                required
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
-              >
-                <option value="">Select subject</option>
-                {subjects.map((subject) => (
-                  <option key={subject.id} value={subject.id}>
-                    {subject.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-
-            <label className="space-y-1 text-sm font-medium text-gray-700">
-              Book Title *
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                required
-                maxLength={200}
-                placeholder="Enter book title"
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
-              />
-            </label>
-
-            <label className="space-y-1 text-sm font-medium text-gray-700">
-              Author
-              <input
-                value={author}
-                onChange={(e) => setAuthor(e.target.value)}
-                maxLength={120}
-                placeholder="Author name"
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
-              />
-            </label>
-
-            <label className="space-y-1 text-sm font-medium text-gray-700">
-              Edition
-              <input
-                value={edition}
-                onChange={(e) => setEdition(e.target.value)}
-                maxLength={60}
-                placeholder="e.g. 2026 Edition"
-                className="w-full rounded-lg border border-gray-300 px-3 py-2 font-normal"
-              />
-            </label>
-          </div>
-
-          <button
-            type="submit"
-            disabled={creating || loading}
-            className="rounded-lg bg-gray-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-gray-700 disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {creating ? "Creating..." : "Create Book"}
-          </button>
-        </form>
-      </section>
-
-      <section className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
-        <div className="mb-5 flex items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-gray-900">
-            Books ({books.length})
-          </h2>
-
-          <button
-            type="button"
-            onClick={() => {
-              setLoading(true);
-              setError("");
-              void loadData();
-            }}
-            disabled={loading}
-            className="rounded-lg border border-gray-300 px-3 py-2 text-sm hover:bg-gray-50 disabled:opacity-50"
-          >
-            Refresh
-          </button>
+      {/* Search bar shown when there are books */}
+      {(data?.books.length ?? 0) > 3 && (
+        <div className="relative max-w-sm">
+          <SearchIcon className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#64748B]" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Filter books by title or subject..."
+            className="w-full rounded-xl border border-[#E3EAF4] bg-white py-2.5 pl-10 pr-4 text-sm text-[#012B72] outline-none transition focus:border-[#0262D9] focus:ring-2 focus:ring-[#0262D9]/15"
+          />
         </div>
-
-        {loading ? (
-          <p className="py-8 text-center text-sm text-gray-500">
-            Loading books...
-          </p>
-        ) : books.length === 0 ? (
-          <p className="py-8 text-center text-sm text-gray-500">
-            No books found. Create your first book above.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {books.map((book) => {
-              const uploading = activeBookId === book.id;
-
-              return (
-                <div
-                  key={book.id}
-                  className="rounded-lg border border-gray-200 p-4"
-                >
-                  <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
-                    <div className="min-w-0">
-                      <h3 className="font-semibold text-gray-900">
-                        {book.title}
-                      </h3>
-
-                      <p className="mt-1 text-sm text-gray-500">
-                        {book.subject.name}
-                        {book.author ? ` · ${book.author}` : ""}
-                        {book.edition ? ` · ${book.edition}` : ""}
-                      </p>
-
-                      <p className="mt-1 text-xs text-gray-500">
-                        {book._count.pages} pages · {formatSize(book.pdfSize)}
-                      </p>
-
-                      <p className="mt-1 text-xs">
-                        {book.hasPdf ? (
-                          <span className="text-green-700">
-                            PDF uploaded
-                          </span>
-                        ) : (
-                          <span className="text-amber-700">
-                            PDF not uploaded
-                          </span>
-                        )}
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => void choosePdf(book.id)}
-                      disabled={activeBookId !== null}
-                      className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {uploading
-                        ? `Uploading ${progress}%`
-                        : book.hasPdf ? "Replace PDF"
-                          : "Upload PDF"}
-                    </button>
-                  </div>
-
-                  {uploading && (
-                    <div className="mt-4">
-                      <div className="mb-1 flex justify-between text-xs text-gray-600">
-                        <span>Uploading PDF...</span>
-                        <span>{progress}%</span>
-                      </div>
-
-                      <div className="h-2 overflow-hidden rounded-full bg-gray-200">
-                        <div
-                          className="h-full rounded-full bg-blue-600 transition-all"
-                          style={{ width: `${progress}%` }}
-                        />
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
-
-      {storageFull && (
-        <Modal title="PDF Storage পূর্ণ" onClose={() => setStorageFull(false)}>
-          সর্বোচ্চ ৫টি PDF রাখা যায়। নতুন upload-এর আগে কোনো বইয়ের সব MCQ publish করে
-          Dashboard থেকে PDF cleanup করুন, অথবা অপ্রয়োজনীয় বই delete করুন।
-        </Modal>
       )}
 
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".pdf,application/pdf"
-        className="hidden"
-        onChange={handleFileChange}
-      />
+      {!data ? (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {[0, 1, 2, 3].map((i) => (
+            <div key={i} className="h-[168px] animate-pulse rounded-2xl bg-white" />
+          ))}
+        </div>
+      ) : filteredBooks.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[#CBD7EA] bg-white p-12 text-center">
+          <p className="text-sm font-semibold text-[#012B72]">
+            {query ? "No books match your search." : "No books yet."}
+          </p>
+          <p className="mt-1 text-xs text-[#64748B]">
+            {query
+              ? "Try a different title or subject."
+              : "Create a book and upload its PDF to begin the MCQ pipeline."}
+          </p>
+          {!query && (
+            <button
+              type="button"
+              onClick={() => setUploadOpen(true)}
+              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-[#0262D9] px-4 py-2 text-sm font-semibold text-white hover:bg-[#0152B8]"
+            >
+              <UploadIcon className="h-4 w-4" />
+              Upload book
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {filteredBooks.map((book) => (
+            <BookProgressCard key={book.id} book={book} />
+          ))}
+        </div>
+      )}
+
+      {uploadOpen && (
+        <UploadBookModal
+          onClose={() => setUploadOpen(false)}
+          onSuccess={(msg, bookId) => {
+            setUploadOpen(false);
+            setNotice(msg);
+            void load();
+            if (bookId) router.push(`/dashboard/books/${bookId}`);
+          }}
+        />
+      )}
     </div>
   );
 }

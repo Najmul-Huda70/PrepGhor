@@ -22,23 +22,32 @@ const requiredEnv = [
   "B2_APPLICATION_KEY",
 ] as const;
 
-for (const key of requiredEnv) {
-  if (!process.env[key]) {
-    throw new Error(`Missing environment variable: ${key}`);
+let cachedClient: { s3: S3Client; bucket: string } | null = null;
+
+function getB2Client() {
+  if (cachedClient) return cachedClient;
+
+  for (const key of requiredEnv) {
+    if (!process.env[key]) {
+      throw new Error(`Missing environment variable: ${key}`);
+    }
   }
+
+  cachedClient = {
+    bucket: process.env.B2_BUCKET!,
+    s3: new S3Client({
+      endpoint: process.env.B2_ENDPOINT!,
+      region: process.env.B2_REGION!,
+      credentials: {
+        accessKeyId: process.env.B2_KEY_ID!,
+        secretAccessKey: process.env.B2_APPLICATION_KEY!,
+      },
+      forcePathStyle: true,
+    }),
+  };
+
+  return cachedClient;
 }
-
-const bucket = process.env.B2_BUCKET!;
-
-const s3 = new S3Client({
-  endpoint: process.env.B2_ENDPOINT!,
-  region: process.env.B2_REGION!,
-  credentials: {
-    accessKeyId: process.env.B2_KEY_ID!,
-    secretAccessKey: process.env.B2_APPLICATION_KEY!,
-  },
-  forcePathStyle: true,
-});
 
 type UploadBody = Buffer | Uint8Array | Readable;
 
@@ -51,6 +60,7 @@ export async function uploadFile({
   body: UploadBody;
   contentType: string;
 }) {
+  const { s3, bucket } = getB2Client();
   const upload = new Upload({
     client: s3,
     params: {
@@ -74,6 +84,7 @@ export async function uploadFile({
 }
 
 export async function getFile(key: string) {
+  const { s3, bucket } = getB2Client();
   return s3.send(
     new GetObjectCommand({
       Bucket: bucket,
@@ -83,6 +94,7 @@ export async function getFile(key: string) {
 }
 
 export async function deleteFile(key: string) {
+  const { s3, bucket } = getB2Client();
   return s3.send(
     new DeleteObjectCommand({
       Bucket: bucket,
@@ -92,6 +104,7 @@ export async function deleteFile(key: string) {
 }
 
 export async function fileExists(key: string) {
+  const { s3, bucket } = getB2Client();
   try {
     await s3.send(
       new HeadObjectCommand({
@@ -122,6 +135,7 @@ export async function createMultipartUpload({
   key: string;
   contentType: string;
 }) {
+  const { s3, bucket } = getB2Client();
   const result = await s3.send(
     new CreateMultipartUploadCommand({
       Bucket: bucket,
@@ -149,6 +163,7 @@ export async function createPresignedPartUrl({
   uploadId: string;
   partNumber: number;
 }) {
+  const { s3, bucket } = getB2Client();
   return getSignedUrl(
     s3,
     new UploadPartCommand({
@@ -173,6 +188,7 @@ export async function completeMultipartUpload({
     ETag: string;
   }[];
 }) {
+  const { s3, bucket } = getB2Client();
   return s3.send(
     new CompleteMultipartUploadCommand({
       Bucket: bucket,
@@ -192,6 +208,7 @@ export async function abortMultipartUpload({
   key: string;
   uploadId: string;
 }) {
+  const { s3, bucket } = getB2Client();
   return s3.send(
     new AbortMultipartUploadCommand({
       Bucket: bucket,
@@ -203,6 +220,7 @@ export async function abortMultipartUpload({
 
 
 export async function getFileMetadata(key: string) {
+  const { s3, bucket } = getB2Client();
   const result = await s3.send(
     new HeadObjectCommand({
       Bucket: bucket,
@@ -223,6 +241,7 @@ export async function createPresignedDownloadUrl({
   key: string;
   expiresIn?: number;
 }) {
+  const { s3, bucket } = getB2Client();
   return getSignedUrl(
     s3,
     new GetObjectCommand({

@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import type { Prisma, ReviewStatus } from "@/app/generated/prisma/client";
+import type { AiCheckStatus, Prisma, ReviewStatus } from "@/app/generated/prisma/client";
 
 export type McqFilters = {
   topicId?: number;
@@ -9,6 +9,8 @@ export type McqFilters = {
   published?: boolean;
   needsReview?: boolean;
   reviewStatus?: ReviewStatus;
+  aiCheckStatus?: AiCheckStatus;
+  q?: string;
   bookId?: number;
   page?: number;
   limit?: number;
@@ -18,6 +20,7 @@ export async function getMcqs(filters: McqFilters = {}) {
   const page = Math.max(1, filters.page ?? 1);
   const limit = Math.min(100, Math.max(1, filters.limit ?? 20));
   const skip = (page - 1) * limit;
+  const query = filters.q?.trim();
 
   const where: Prisma.McqWhereInput = {
     ...(filters.topicId ? { topicId: filters.topicId } : {}),
@@ -25,12 +28,22 @@ export async function getMcqs(filters: McqFilters = {}) {
     ...(filters.pageId ? { pageId: filters.pageId } : {}),
     ...(filters.bookId ? { page: { bookId: filters.bookId } } : {}),
     ...(filters.reviewStatus ? { reviewStatus: filters.reviewStatus } : {}),
+    ...(filters.aiCheckStatus ? { aiCheckStatus: filters.aiCheckStatus } : {}),
     ...(filters.published !== undefined ? { published: filters.published } : {}),
     ...(filters.needsReview !== undefined
       ? { needsReview: filters.needsReview }
       : {}),
     ...(filters.examTagId
       ? { examTags: { some: { examTagId: filters.examTagId } } }
+      : {}),
+    ...(query
+      ? {
+          OR: [
+            { question: { contains: query, mode: "insensitive" } },
+            { questionNo: { contains: query, mode: "insensitive" } },
+            { explanation: { contains: query, mode: "insensitive" } },
+          ],
+        }
       : {}),
   };
 
@@ -43,7 +56,15 @@ export async function getMcqs(filters: McqFilters = {}) {
         ? [{ page: { number: "asc" } }, { id: "asc" }]
         : [{ createdAt: "desc" }],
       include: {
-        page: { select: { id: true, number: true, imageKey: true } },
+        page: {
+          select: {
+            id: true,
+            number: true,
+            bookId: true,
+            imageKey: true,
+            book: { select: { id: true, title: true } },
+          },
+        },
         topic: {
           select: {
             id: true,

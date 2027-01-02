@@ -42,6 +42,11 @@ export const createExamTagSchema = z.object({
   year: z.coerce.number().int().min(1950).max(2100).optional().nullable(),
 });
 
+export const updateExamTagSchema = createExamTagSchema.partial().refine(
+  (data) => Object.keys(data).length > 0,
+  { message: "Provide at least one field to update" }
+);
+
 // --- MCQ & Options ---
 export const mcqOptionInputSchema = z.object({
   sortOrder: z.coerce.number().int().min(1),
